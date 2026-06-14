@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>消防三维可视化系统</title>
+    <script src="https://cdn.staticfile.org/cesium/1.110.0/Cesium.js"></script>
+    <link rel="stylesheet" href="https://cdn.staticfile.org/cesium/1.110.0/Widgets/widgets.css">
+    <style>
+.sidebar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 300px;
+    height: 100%;
+    background: rgba(255,255,255,0.9);
+    padding: 15px;
+    box-sizing: border-box;
+    z-index: 999;
+    overflow-y: auto;
+}
+.section-title {
+    font-size: 16px;
+    font-weight: bold;
+    margin: 12px 0 8px;
+    color: #333;
+}
+.btn {
+    display: inline-block;
+    background: #1677ff;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 6px;
+    margin: 2px 1px;
+    cursor: pointer;
+    font-size: 12px;
+    text-align: center;
+}
+.btn.w-full {
+    width: calc(100% - 2px);
+}
+.btn.w-half {
+    width: calc(50% - 2px);
+}
+.slider-row {
+    margin: 6px 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.slider-row span {
+    font-size: 13px;
+    min-width: 40px;
+}
+input[type="range"] {
+    flex: 1;
+}
+    </style>
+</head>
+<body>
+<div class="sidebar">
+    <div class="section-title">基础视角</div>
+    <button class="btn w-full" id="goDorm">一键定位到宿舍楼</button>
+    <button class="btn w-half" id="rotateView">环绕查看建模</button>
+    <button class="btn w-half" id="autoRoam">自动漫游</button>
+
+    <div class="section-title">查询工具</div>
+    <button class="btn w-half" id="getCoord">获取点击坐标</button>
+
+    <div class="section-title">模型控制</div>
+    <div class="slider-row">
+        <span>模型透明度：</span>
+        <input type="range" min="0" max="100" value="100" id="opacitySlider">
+        <span id="opacityVal">100%</span>
+    </div>
+
+    <div class="section-title">楼层显示控制</div>
+    <div class="slider-row">
+        <span>最低楼层：</span>
+        <input type="range" id="floorMinSlider" min="1" max="6" value="1">
+        <span id="floorMinVal">1层</span>
+    </div>
+    <div class="slider-row">
+        <span>最高楼层：</span>
+        <input type="range" id="floorMaxSlider" min="1" max="6" value="6">
+        <span id="floorMaxVal">6层</span>
+    </div>
+    <div style="margin: 6px 0;">
+        <span style="font-size:13px;" id="floorRangeText">显示全部楼层</span>
+    </div>
+    <button class="btn w-full" id="resetClip">重置显示</button>
+
+    <div class="section-title">消防与应急</div>
+    <div style="margin: 6px 0; font-size:13px; font-weight:bold;">消防设施控制</div>
+    <button class="btn w-full" id="showFire">显示消防设施</button>
+    <button class="btn w-half" id="clearFire">清除消防设施</button>
+    <button class="btn w-half" id="toggleFireHide">隐藏消防设施</button>
+
+    <div style="margin: 6px 0; font-size:13px; font-weight:bold;">隐患点管理</div>
+    <button class="btn w-half" onclick="currentRiskLevel=0">正常(绿)</button>
+    <button class="btn w-half" onclick="currentRiskLevel=1">警告(橙)</button>
+    <button class="btn w-half" onclick="currentRiskLevel=2">危险(红)</button>
+    <button class="btn w-half" id="toggleBuilding">隐藏模型</button>
+    <button class="btn w-half" id="addDanger">添加隐患点</button>
+    <button class="btn w-half" id="clearDanger">清除隐患点</button>
+
+    <div class="section-title">空间分析与模拟</div>
+    <div style="margin: 6px 0; font-size:13px; font-weight:bold;">【距离测量】</div>
+    <button class="btn w-half" id="btnDist">距离测量</button>
+    <button class="btn w-half" id="btnStop">结束测量</button>
+    <button class="btn w-half" id="btnClearDraw">清除绘制</button>
+
+    <div style="margin: 6px 0; font-size:13px; font-weight:bold;">【逃生路径规划】</div>
+    <button class="btn w-half" id="btnPath">最短逃生路径</button>
+    <button class="btn w-half" id="btnClearPath">清除路径</button>
+
+    <div style="margin: 6px 0; font-size:13px; font-weight:bold;">【火灾影响模拟】</div>
+    <label style="font-size:12px;">火势扩散速度: <span id="fireSpeedVal">0.5</span> m/s</label>
+    <input type="range" id="fireSpeedSlider" min="0.1" max="2.0" step="0.1" value="0.5" style="width:100%;margin-bottom:6px;">
+    <button class="btn w-full" id="btnFireSim">火灾范围模拟</button>
+    <button class="btn w-full" id="btnResetFire">重置火灾模拟</button>
+</div>
+
+<div id="cesiumContainer" style="width:100%;height:100%;"></div>
+
+<script>
+Cesium.Ion.defaultAccessToken = '';
+const viewer = new Cesium.Viewer('cesiumContainer',{
+    animation:false, timeline:false, baseLayerPicker:true
+});
+
+const amap = new Cesium.UrlTemplateImageryProvider({
+    url:'https://webst02.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}', maximumLevel:18
+});
+viewer.imageryLayers.removeAll();
+viewer.imageryLayers.addImageryProvider(amap);
+
+const dormLon = 102.84867;
+const dormLat = 24.8624;
+const dormLon1 = 102.84878;
+const dormLat1 = 24.861957;
+
+function getClickPos(event) {
+    let pos = viewer.scene.pickPosition(event.position);
+    if (!Cesium.defined(pos)) {
+        let ray = viewer.camera.getPickRay(event.position);
+        pos = viewer.scene.globe.pick(ray, viewer.scene);
+    }
+    return pos;
+}
+
+function toLonLat(cartesian) {
+    const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
+    return {
+        lon: Cesium.Math.toDegrees(cartographic.longitude),
+        lat: Cesium.Math.toDegrees(cartographic.latitude),
+        height: cartographic.height
+    };
+}
+
+function flyToDorm(){
+    const target = Cesium.Cartesian3.fromDegrees(dormLon1, dormLat1, 10);
+    viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(dormLon1, dormLat1 - 0.0005, 200),
+        orientation: { heading: 0, pitch: Cesium.Math.toRadians(-45), roll: 0 }, duration:1.5,
+        complete: function(){
+            viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(viewer.camera.heading, viewer.camera.pitch, 120));
+        }
+    });
+}
+flyToDorm();
+document.getElementById('goDorm').onclick = flyToDorm;
+
+document.getElementById('autoRoam').onclick = function(){
+    viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(dormLon + 0.0002, dormLat, 280),
+        orientation: { heading: Cesium.Math.toRadians(30), pitch: Cesium.Math.toRadians(-45) }, duration:6
+    });
+    setTimeout(flyToDorm, 7000);
+};
+
+let isRotating = false;
+let rotateHandler = null;
+let rotateStartTime = 0;
+const ROTATION_PERIOD = 6000; // 6秒转一圈
+
+document.getElementById('rotateView').onclick = function () {
+    const target = Cesium.Cartesian3.fromDegrees(dormLon1, dormLat1, 10);
+    if (isRotating) {
+        viewer.clock.onTick.removeEventListener(rotateHandler);
+        this.innerText = "环绕查看建模"; this.style.background = "#1677ff"; isRotating = false;
+        rotateHandler = null;
+    } else {
+        this.innerText = "停止环绕"; this.style.background = "#ff4d4f"; isRotating = true;
+        rotateStartTime = Date.now();
+        rotateHandler = () => {
+            const elapsed = Date.now() - rotateStartTime;
+            const progress = elapsed / ROTATION_PERIOD;
+            if (progress >= 1) {
+                viewer.clock.onTick.removeEventListener(rotateHandler);
+                isRotating = false;
+                this.innerText = "环绕查看建模"; this.style.background = "#1677ff";
+                rotateHandler = null;
+                return;
+            }
+            const heading = Cesium.Math.toRadians(360 * progress);
+            viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(heading, Cesium.Math.toRadians(-45), 120));
+        };
+        viewer.clock.onTick.addEventListener(rotateHandler);
+    }
+};
+
+let getCoordMode = false;
+const btnGetCoord = document.getElementById('getCoord');
+const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+btnGetCoord.onclick = () => {
+    getCoordMode = !getCoordMode;
+    btnGetCoord.style.background = getCoordMode ? '#ff4d4f' : '#1677ff';
+    btnGetCoord.innerText = getCoordMode ? '点击获取坐标高程' : '获取点击坐标';
+};
+handler.setInputAction((movement) => {
+    if (!getCoordMode) return;
+    let cartesian = getClickPos(movement);
+    if (!Cesium.defined(cartesian)) return;
+    const c = Cesium.Cartographic.fromCartesian(cartesian);
+    const lon = Cesium.Math.toDegrees(c.longitude).toFixed(6);
+    const lat = Cesium.Math.toDegrees(c.latitude).toFixed(6);
+    const h = c.height.toFixed(2);
+    alert(`经度：${lon}
+纬度：${lat}
+高程：${h} 米`);
+    getCoordMode = false;
+    btnGetCoord.style.background = '#1677ff';
+    btnGetCoord.innerText = '获取点击坐标';
+}, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+const position = Cesium.Cartesian3.fromDegrees(dormLon, dormLat, 0);
+const heading = Cesium.Math.toRadians(161.5);
+const hpr = new Cesium.HeadingPitchRoll(heading, 0, 0);
+const orientation = Cesium.Transforms.headingPitchRollQuaternion(position, hpr);
+
+const clippingPlanes = new Cesium.ClippingPlaneCollection({ planes: [], unionClippingRegions: false, edgeColor: Cesium.Color.YELLOW });
+
+let modelEntity = viewer.entities.add({
+    name: "八栋宿舍楼",
+    position: position,
+    orientation: orientation,
+    model: { uri: "./八栋＋灭火器.glb", scale: 1.2, colorBlendMode: Cesium.ColorBlendMode.HIGHLIGHT, color: Cesium.Color.WHITE, allowDepthTest: false, clippingPlanes: clippingPlanes }
+});
+
+const slider = document.getElementById('opacitySlider');
+const valText = document.getElementById('opacityVal');
+slider.oninput = function () {
+    let p = parseInt(this.value);
+    if (p >= 100) {
+        modelEntity.model.colorBlendMode = Cesium.ColorBlendMode.HIGHLIGHT;
+        modelEntity.model.color = Cesium.Color.WHITE;
+    } else {
+        modelEntity.model.colorBlendMode = Cesium.ColorBlendMode.REPLACE;
+        modelEntity.model.color = Cesium.Color.WHITE.withAlpha(p / 100);
+    }
+    valText.innerText = p + "%";
+};
+
+const FLOOR_HEIGHT = 3.63;
+const floorMinSlider = document.getElementById('floorMinSlider');
+const floorMaxSlider = document.getElementById('floorMaxSlider');
+const floorMinVal = document.getElementById('floorMinVal');
+const floorMaxVal = document.getElementById('floorMaxVal');
+const floorRangeText = document.getElementById('floorRangeText');
+const resetClipBtn = document.getElementById('resetClip');
+
+function updateClippingPlanes() {
+    let min = parseInt(floorMinSlider.value);
+    let max = parseInt(floorMaxSlider.value);
+    if (min > max) { max = min; floorMaxSlider.value = max; }
+    floorMinVal.innerText = min + "层";
+    floorMaxVal.innerText = max + "层";
+    if (min === 1 && max === 6) {
+        floorRangeText.innerText = "显示全部楼层";
+        clippingPlanes.removeAll();
+        modelEntity.model.clippingPlanes = clippingPlanes;
+        return;
+    }
+    const hMin = (min - 1) * FLOOR_HEIGHT;
+    const hMax = max * FLOOR_HEIGHT;
+    const newPlanes = new Cesium.ClippingPlaneCollection({
+        planes: [
+            new Cesium.ClippingPlane(new Cesium.Cartesian3(0,0,-1), hMin),
+            new Cesium.ClippingPlane(new Cesium.Cartesian3(0,0,1), -hMax)
+        ], unionClippingRegions: false, edgeColor: Cesium.Color.YELLOW
+    });
+    modelEntity.model.clippingPlanes = newPlanes;
+    floorRangeText.innerText = `显示 ${min}~${max} 层`;
+}
+
+floorMinSlider.oninput = updateClippingPlanes;
+floorMaxSlider.oninput = updateClippingPlanes;
+resetClipBtn.onclick = function () {
+    floorMinSlider.value = 1; floorMaxSlider.value = 6; updateClippingPlanes();
+};
+updateClippingPlanes();
+
+// ===================== 距离测量 =====================
+let measureHandler = null;
+let pts = [], lines = [], labels = [];
+function clearAllDraw() {
+    if (measureHandler) measureHandler.destroy(); measureHandler = null;
+    pts.forEach(e=>viewer.entities.remove(e)); lines.forEach(e=>viewer.entities.remove(e)); labels.forEach(e=>viewer.entities.remove(e));
+    pts=[]; lines=[]; labels=[];
+    document.getElementById("btnDist").innerText = "距离测量"; document.getElementById("btnDist").style.background = "#1677ff";
+}
+document.getElementById("btnDist").onclick = function () {
+    clearAllDraw();
+    this.innerText = "测量中"; this.style.background = "#ff4d4f";
+    measureHandler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
+    measureHandler.setInputAction(e=>{
+        let pos = getClickPos(e); if(!pos) return;
+        let p = viewer.entities.add({ position: pos, point: { pixelSize:6, color:Cesium.Color.BLUE } });
+        pts.push(p);
+        if(pts.length>=2){
+            let p0 = pts[pts.length-2].position.getValue();
+            let line = viewer.entities.add({ polyline: { positions:[p0,pos], width:3, material:Cesium.Color.CYAN } });
+            lines.push(line);
+            let dis = Cesium.Cartesian3.distance(p0,pos).toFixed(2);
+            let mid = Cesium.Cartesian3.lerp(p0,pos,0.5,new Cesium.Cartesian3());
+            let lab = viewer.entities.add({ position:mid, label:{ text:dis+' m', font:'16px bold', fillColor:Cesium.Color.WHITE, outlineColor:Cesium.Color.BLACK, outlineWidth:2 } });
+            labels.push(lab);
+        }
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+};
+document.getElementById("btnStop").onclick = ()=>{ setTimeout(clearAllDraw,2000); };
+document.getElementById("btnClearDraw").onclick = clearAllDraw;
+
+// ===================== 路网数据 + 最短逃生路径 =====================
+const roadNodes = {
+    stairsL_1:{lon:102.848657,lat:24.862194,h:0.49,floor:1},
+    hall_1:{lon:102.848738,lat:24.861973,h:0.49,floor:1},
+    stairsR_1:{lon:102.848819,lat:24.861752,h:0.49,floor:1},
+    exitL:{lon:102.848671,lat:24.862399,h:0.49,floor:1},
+    exitR:{lon:102.848685,lat:24.861634,h:0.49,floor:1},
+    stairsL_2:{lon:102.848657,lat:24.862194,h:4.71,floor:2},
+    hall_2:{lon:102.848738,lat:24.861973,h:4.71,floor:2},
+    stairsR_2:{lon:102.848819,lat:24.861752,h:4.71,floor:2},
+    stairsL_3:{lon:102.848657,lat:24.862194,h:7.78,floor:3},
+    hall_3:{lon:102.848738,lat:24.861973,h:7.78,floor:3},
+    stairsR_3:{lon:102.848819,lat:24.861752,h:7.78,floor:3},
+    stairsL_4:{lon:102.848657,lat:24.862194,h:11.15,floor:4},
+    hall_4:{lon:102.848738,lat:24.861973,h:11.15,floor:4},
+    stairsR_4:{lon:102.848819,lat:24.861752,h:11.15,floor:4},
+    stairsL_5:{lon:102.848657,lat:24.862194,h:14.66,floor:5},
+    hall_5:{lon:102.848738,lat:24.861973,h:14.66,floor:5},
+    stairsR_5:{lon:102.848819,lat:24.861752,h:14.66,floor:5},
+    stairsL_6:{lon:102.848657,lat:24.862194,h:19.81,floor:6},
+    hall_6:{lon:102.848738,lat:24.861973,h:19.81,floor:6},
+    stairsR_6:{lon:102.848819,lat:24.861752,h:19.81,floor:6},
+    room601:{lon:102.84876,lat:24.86200,h:18.15,floor:6},
+};
+
+const roadEdges = [
+    ['stairsL_1','hall_1'],['hall_1','stairsR_1'],['stairsL_1','exitL'],['stairsR_1','exitR'],
+    ['stairsL_2','hall_2'],['hall_2','stairsR_2'],
+    ['stairsL_3','hall_3'],['hall_3','stairsR_3'],
+    ['stairsL_4','hall_4'],['hall_4','stairsR_4'],
+    ['stairsL_5','hall_5'],['hall_5','stairsR_5'],
+    ['stairsL_6','hall_6'],['hall_6','stairsR_6'],
+    ['room601','hall_6'],
+    ['stairsL_1','stairsL_2'],['stairsL_2','stairsL_3'],['stairsL_3','stairsL_4'],['stairsL_4','stairsL_5'],['stairsL_5','stairsL_6'],
+    ['stairsR_1','stairsR_2'],['stairsR_2','stairsR_3'],['stairsR_3','stairsR_4'],['stairsR_4','stairsR_5'],['stairsR_5','stairsR_6'],
+];
+
+function getNodeDistance(a,b){
+    const n1=roadNodes[a],n2=roadNodes[b];
+    const p1=Cesium.Cartesian3.fromDegrees(n1.lon,n1.lat,n1.h), p2=Cesium.Cartesian3.fromDegrees(n2.lon,n2.lat,n2.h);
+    return Cesium.Cartesian3.distance(p1,p2);
+}
+
+const adjList={}; Object.keys(roadNodes).forEach(id=>adjList[id]=[]);
+roadEdges.forEach(([a,b])=>{ const w=getNodeDistance(a,b); adjList[a].push({to:b,weight:w}); adjList[b].push({to:a,weight:w}); });
+
+function dijkstra(startId,endIds,blockedIds=new Set()){
+    const dist={},prev={},visited=new Set(),pq=[];
+    Object.keys(roadNodes).forEach(id=>dist[id]=Infinity);
+    dist[startId]=0; pq.push({id:startId,dist:0});
+    while(pq.length>0){
+        pq.sort((a,b)=>a.dist-b.dist);
+        const {id:u}=pq.shift();
+        if(visited.has(u)) continue; visited.add(u);
+        if(endIds.includes(u)) break;
+        (adjList[u]||[]).forEach(({to,weight})=>{
+            if(blockedIds.has(to)||visited.has(to)) return;
+            const alt=dist[u]+weight;
+            if(alt<dist[to]){ dist[to]=alt; prev[to]=u; pq.push({id:to,dist:alt}); }
+        });
+    }
+    let bestEnd=null,bestDist=Infinity;
+    endIds.forEach(eid=>{ if(dist[eid]<bestDist){bestDist=dist[eid];bestEnd=eid;} });
+    if(!bestEnd||bestDist===Infinity) return null;
+    const path=[]; let curr=bestEnd;
+    while(curr){ path.unshift(curr); curr=prev[curr]; }
+    return {path,distance:bestDist,endId:bestEnd};
+}
+
+function getBlockedNodes(){
+    const blocked=new Set();
+    if(!fireState.active) return blocked;
+    const safeDist=3;
+    Object.entries(fireState.floorStates).forEach(([floorStr,fs])=>{
+        if(!fs.active) return;
+        const floor=parseInt(floorStr);
+        Object.entries(roadNodes).forEach(([id,node])=>{
+            if(node.floor!==floor) return;
+            const nodePos=Cesium.Cartesian3.fromDegrees(node.lon,node.lat,node.h);
+            const centerPos=Cesium.Cartesian3.fromDegrees(fs.centerLon,fs.centerLat,fs.h);
+            if(Cesium.Cartesian3.distance(nodePos,centerPos)<fs.radius+safeDist) blocked.add(id);
+        });
+    });
+    return blocked;
+}
+
+function findNearestNode(cartesian){
+    let nearest=null,minD=Infinity;
+    Object.entries(roadNodes).forEach(([id,node])=>{
+        const pos=Cesium.Cartesian3.fromDegrees(node.lon,node.lat,node.h);
+        const d=Cesium.Cartesian3.distance(cartesian,pos);
+        if(d<minD){minD=d;nearest=id;}
+    });
+    return nearest;
+}
+
+let pathEntities=[];
+let pathLine=null,pathHandler=null;
+let pathAnimTimer=null,pathRunner=null;
+function clearPath(){
+    if(pathHandler){ pathHandler.destroy(); pathHandler=null; }
+    pathEntities.forEach(e=>viewer.entities.remove(e)); pathEntities=[];
+    if(pathLine){ viewer.entities.remove(pathLine); pathLine=null; }
+    if(pathAnimTimer){ cancelAnimationFrame(pathAnimTimer); pathAnimTimer=null; }
+    if(pathRunner){ viewer.entities.remove(pathRunner); pathRunner=null; }
+    document.getElementById('btnPath').innerText='最短逃生路径'; document.getElementById('btnPath').style.background='#1677ff';
+}
+
+function animatePath(positions, totalDistance, pathColor){
+    // 计算每段距离和类型
+    const segments=[];
+    let distAcc=0;
+    for(let i=0;i<positions.length-1;i++){
+        const d=Cesium.Cartesian3.distance(positions[i],positions[i+1]);
+        const dh=Math.abs(positions[i+1].z-positions[i].z);
+        const isStair=dh>0.5;
+        const speed=isStair?0.8:1.2;
+        segments.push({from:positions[i],to:positions[i+1],dist:d,speed:speed,time:d/speed,dh:dh});
+        distAcc+=d;
+    }
+    const totalTime=segments.reduce((s,seg)=>s+seg.time,0);
+
+    // 动态人标记
+    pathRunner = viewer.entities.add({
+        position:positions[0],
+        point:{pixelSize:12,color:Cesium.Color.YELLOW,outlineColor:Cesium.Color.BLACK,outlineWidth:2},
+        label:{text:'0.0s',font:'12px bold sans-serif',fillColor:Cesium.Color.YELLOW,outlineColor:Cesium.Color.BLACK,outlineWidth:2,pixelOffset:new Cesium.Cartesian2(0,-20),disableDepthTestDistance:Number.POSITIVE_INFINITY}
+    });
+    pathEntities.push(pathRunner);
+
+    let startTime=null;
+    function step(timestamp){
+        if(!startTime) startTime=timestamp;
+        const elapsed=(timestamp-startTime)/1000;
+        if(elapsed>=totalTime){
+            pathRunner.position=positions[positions.length-1];
+            pathRunner.label.text=`已到达 ${totalTime.toFixed(1)}s`;
+            return;
+        }
+        let t=elapsed;
+        for(let seg of segments){
+            if(t<=seg.time){
+                const ratio=t/seg.time;
+                const curr=Cesium.Cartesian3.lerp(seg.from,seg.to,ratio,new Cesium.Cartesian3());
+                pathRunner.position=curr;
+                pathRunner.label.text=`${elapsed.toFixed(1)}s`;
+                break;
+            }
+            t-=seg.time;
+        }
+        pathAnimTimer=requestAnimationFrame(step);
+    }
+    pathAnimTimer=requestAnimationFrame(step);
+}
+
+document.getElementById('btnPath').onclick=function(){
+    clearPath();
+    this.innerText='点击选择起点'; this.style.background='#ff4d4f';
+    pathHandler=new Cesium.ScreenSpaceEventHandler(viewer.canvas);
+    pathHandler.setInputAction(e=>{
+        const pos=getClickPos(e); if(!pos) return;
+        pathHandler.destroy(); pathHandler=null;
+        const startId=findNearestNode(pos);
+        if(!startId){ alert('未找到附近路网节点'); this.innerText='最短逃生路径'; this.style.background='#1677ff'; return; }
+        // 以经度 102.8487 为界：右侧建筑区域走右边楼梯，左侧区域走左边楼梯
+        const c = Cesium.Cartographic.fromCartesian(pos);
+        const clickLon = Cesium.Math.toDegrees(c.longitude);
+        const isLeft = clickLon < 102.8487;
+        const exitId = isLeft ? 'exitL' : 'exitR';
+        const pathColor = isLeft ? Cesium.Color.RED : Cesium.Color.BLUE;
+        const result=dijkstra(startId,[exitId],getBlockedNodes());
+        if(!result){ alert('路径被火灾阻断，无安全逃生路线！'); this.innerText='最短逃生路径'; this.style.background='#1677ff'; return; }
+        // 起点标记
+        pathEntities.push(viewer.entities.add({
+            position:pos,
+            point:{pixelSize:8,color:Cesium.Color.BLUE,outlineColor:Cesium.Color.WHITE,outlineWidth:2},
+            label:{text:'起点',font:'12px sans-serif',fillColor:Cesium.Color.WHITE,outlineColor:Cesium.Color.BLACK,outlineWidth:2,pixelOffset:new Cesium.Cartesian2(0,-15),disableDepthTestDistance:Number.POSITIVE_INFINITY}
+        }));
+        // 添加路径节点标记
+        result.path.forEach((nodeId,i)=>{
+            const node=roadNodes[nodeId];
+            const isExitEnd = nodeId === exitId;
+            pathEntities.push(viewer.entities.add({
+                position:Cesium.Cartesian3.fromDegrees(node.lon,node.lat,node.h),
+                point:{pixelSize:isExitEnd?10:6,color:isExitEnd?Cesium.Color.GREEN:Cesium.Color.ORANGE}
+            }));
+            if(isExitEnd){
+                pathEntities.push(viewer.entities.add({
+                    position:Cesium.Cartesian3.fromDegrees(node.lon,node.lat,node.h),
+                    label:{text:'出口',font:'12px bold sans-serif',fillColor:Cesium.Color.BLACK,outlineColor:Cesium.Color.WHITE,outlineWidth:2,pixelOffset:new Cesium.Cartesian2(0,-20),disableDepthTestDistance:Number.POSITIVE_INFINITY}
+                }));
+            }
+        });
+        // 路径：从起点位置开始，沿最近节点→走廊→楼梯→出口
+        const positions=[];
+        positions.push(pos);
+        const sNode=roadNodes[startId];
+        const startNodePos=Cesium.Cartesian3.fromDegrees(sNode.lon,sNode.lat,sNode.h);
+        positions.push(startNodePos);
+        result.path.forEach(id=>{ const n=roadNodes[id]; positions.push(Cesium.Cartesian3.fromDegrees(n.lon,n.lat,n.h)); });
+        const totalDistance=Cesium.Cartesian3.distance(pos,startNodePos)+result.distance;
+        pathLine=viewer.entities.add({
+            polyline:{positions:positions,material:pathColor,width:5},
+            label:{position:positions[Math.floor(positions.length/2)],text:`逃生距离:${totalDistance.toFixed(1)}m`,font:'14px bold sans-serif',fillColor:Cesium.Color.WHITE,outlineColor:Cesium.Color.BLACK,outlineWidth:2,pixelOffset:new Cesium.Cartesian2(0,-20),disableDepthTestDistance:Number.POSITIVE_INFINITY}
+        });
+        // 动态演示逃生
+        animatePath(positions, totalDistance, pathColor);
+        this.innerText='最短逃生路径'; this.style.background='#1677ff';
+    },Cesium.ScreenSpaceEventType.LEFT_CLICK);
+};
+document.getElementById('btnClearPath').onclick=clearPath;
+
+// ===================== 火灾模拟（分层扩散：本层水平扩散，到楼梯口后向上下层蔓延）=====================
+let fireHandler=null, fireTimer=null;
+let fireSimEntities=[];
+let fireCircleEntities=[];
+let firePreviewEntity=null;
+const MAX_RADIUS=25;
+let fireSpeed = 0.5; // m/s
+const fireSpeedSlider = document.getElementById('fireSpeedSlider');
+const fireSpeedVal = document.getElementById('fireSpeedVal');
+fireSpeedSlider.oninput = function(){
+    fireSpeed = parseFloat(this.value);
+    fireSpeedVal.innerText = fireSpeed.toFixed(1);
+};
+
+const STAIR_NODES_BY_FLOOR = {
+    1: ['stairsL_1','stairsR_1'],
+    2: ['stairsL_2','stairsR_2'],
+    3: ['stairsL_3','stairsR_3'],
+    4: ['stairsL_4','stairsR_4'],
+    5: ['stairsL_5','stairsR_5'],
+    6: ['stairsL_6','stairsR_6'],
+};
+
+function getFloorByHeight(h){
+    if(h<2.60) return 1;
+    if(h<6.245) return 2;
+    if(h<9.465) return 3;
+    if(h<12.905) return 4;
+    if(h<17.235) return 5;
+    return 6;
+}
+
+let fireState = { active:false, floorStates:{} };
+
+function resetFire(){
+    if(fireTimer) clearInterval(fireTimer); fireTimer=null;
+    if(fireHandler) fireHandler.destroy(); fireHandler=null;
+    fireSimEntities.forEach(e=>viewer.entities.remove(e)); fireSimEntities=[];
+    fireCircleEntities.forEach(e=>viewer.entities.remove(e)); fireCircleEntities=[];
+    if(firePreviewEntity){ viewer.entities.remove(firePreviewEntity); firePreviewEntity=null; }
+    fireState={active:false,floorStates:{}};
+    const btn = document.getElementById('btnFireSim'); btn.innerText='火灾范围模拟'; btn.style.background='#1677ff';
+}
+
+function drawFireCircles(){
+    fireCircleEntities.forEach(e=>viewer.entities.remove(e));
+    fireCircleEntities=[];
+    Object.entries(fireState.floorStates).forEach(([floorStr,fs])=>{
+        if(!fs.active) return;
+        let ps=[];
+        for(let i=0;i<=60;i++){
+            const a=i/60*Math.PI*2;
+            const lon=fs.centerLon+(fs.radius/111000)*Math.cos(a);
+            const lat=fs.centerLat+(fs.radius/111000)*Math.sin(a);
+            ps.push(Cesium.Cartesian3.fromDegrees(lon,lat,fs.h));
+        }
+        let color;
+        if(fs.radius<MAX_RADIUS*0.3) color=Cesium.Color.RED.withAlpha(0.6);
+        else if(fs.radius<MAX_RADIUS*0.7) color=Cesium.Color.ORANGE.withAlpha(0.5);
+        else color=Cesium.Color.YELLOW.withAlpha(0.3);
+        fireCircleEntities.push(viewer.entities.add({
+            polygon:{ hierarchy:ps, material:color, clampToGround:false }
+        }));
+    });
+}
+
+function spreadToFloor(targetFloor, sourceStairId, now){
+    if(targetFloor<1 || targetFloor>6) return;
+    if(fireState.floorStates[targetFloor]) return;
+    const prefix=sourceStairId.startsWith('stairsL')?'stairsL':'stairsR';
+    const targetId=`${prefix}_${targetFloor}`;
+    const targetNode=roadNodes[targetId];
+    if(!targetNode) return;
+    fireState.floorStates[targetFloor]={
+        active:true,
+        centerLon:targetNode.lon,
+        centerLat:targetNode.lat,
+        h:targetNode.h,
+        radius:0,
+        startTime:now,
+        reachedStairs:new Set()
+    };
+}
+
+function checkStairSpread(now){
+    Object.entries(fireState.floorStates).forEach(([floorStr,fs])=>{
+        if(!fs.active) return;
+        const f=parseInt(floorStr);
+        const stairIds=STAIR_NODES_BY_FLOOR[f];
+        if(!stairIds) return;
+        stairIds.forEach(stairId=>{
+            if(fs.reachedStairs.has(stairId)) return;
+            const stairNode=roadNodes[stairId];
+            const stairPos=Cesium.Cartesian3.fromDegrees(stairNode.lon,stairNode.lat,stairNode.h);
+            const centerPos=Cesium.Cartesian3.fromDegrees(fs.centerLon,fs.centerLat,fs.h);
+            const dist=Cesium.Cartesian3.distance(centerPos,stairPos);
+            if(fs.radius>=dist){
+                fs.reachedStairs.add(stairId);
+                spreadToFloor(f+1,stairId,now);
+                spreadToFloor(f-1,stairId,now);
+            }
+        });
+    });
+}
+
+document.getElementById('btnFireSim').onclick = function(){
+    resetFire();
+    this.innerText='选择起火点'; this.style.background='#ff4d4f';
+    fireHandler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
+    fireHandler.setInputAction(e=>{
+        let pos = getClickPos(e); if(!pos) return;
+        if(firePreviewEntity){ viewer.entities.remove(firePreviewEntity); firePreviewEntity=null; }
+        fireHandler.destroy();
+        const ll=toLonLat(pos);
+        const floor=getFloorByHeight(ll.height);
+        const sampleNode=Object.values(roadNodes).find(n=>n.floor===floor);
+        const floorH=sampleNode?sampleNode.h:ll.height;
+
+        fireSimEntities.push(viewer.entities.add({ position:pos, point:{ pixelSize:12, color:Cesium.Color.DARKRED } }));
+
+        const now=Date.now();
+        fireState.active=true;
+        fireState.floorStates[floor]={
+            active:true,
+            centerLon:ll.lon,
+            centerLat:ll.lat,
+            h:floorH,
+            radius:0,
+            startTime:now,
+            reachedStairs:new Set()
+        };
+
+        const intervalMs=200;
+        fireTimer=setInterval(()=>{
+            const now2=Date.now();
+            Object.values(fireState.floorStates).forEach(fs=>{
+                if(!fs.active) return;
+                const elapsed=(now2-fs.startTime)/1000;
+                fs.radius=Math.min(fireSpeed*elapsed,MAX_RADIUS);
+            });
+            checkStairSpread(now2);
+            drawFireCircles();
+
+            const allMax=Object.values(fireState.floorStates).every(fs=>fs.radius>=MAX_RADIUS);
+            if(allMax && Object.keys(fireState.floorStates).length===6){
+                clearInterval(fireTimer); fireTimer=null;
+                this.innerText='火灾范围模拟'; this.style.background='#1677ff';
+            }
+        },intervalMs);
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+    fireHandler.setInputAction(e=>{
+        let pos = getClickPos({position:e.endPosition}); if(!pos) return;
+        if(!firePreviewEntity){
+            firePreviewEntity = viewer.entities.add({ position:pos, point:{ pixelSize:10, color:Cesium.Color.RED.withAlpha(0.6), outlineColor:Cesium.Color.WHITE, outlineWidth:2 } });
+        } else {
+            firePreviewEntity.position = pos;
+        }
+    }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+};
+document.getElementById('btnResetFire').onclick = resetFire;
+
+// ===================== 消防设施（国标图标完整版 · 保留原布局）=====================
+let fireViewer;
+let fireEntities = [];
+let fireShowed = false;
+
+const LEFT_EXTINGUISHER  = { lon: 102.848715, lat: 24.862240 };
+const RIGHT_EXTINGUISHER = { lon: 102.848826, lat: 24.861703 };
+const ALARM             = { lon: 102.848829, lat: 24.862002 };
+const HYDRANT            = { lon: 102.848844, lat: 24.861965 };
+
+const FLOOR_GROUND_HEIGHT = { 1:3.60, 2:7.24, 3:10.84, 4:14.51, 5:18.10 };
+
+const ICON_SVG = {
+    extinguisher: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjgiIGhlaWdodD0iMjgiIHZpZXdCb3g9IjAgMCAyOCAyOCI+PGcgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjI4IiBoZWlnaHQ9IjI4IiBmaWxsPSIjRjAwIiByeD0iMiIvPjxwYXRoIGQ9Ik0xMiA1aDRjLjUgMCAuNS40LjUgOXY1aC00di01YzAtLjUgMC0uNC41LTVINVY1aDQuNXoiIGZpbGw9IiNGRkYiLz48cGF0aCBkPSJNMTIgMTloNHY0aC00eiIgZmlsbD0iI0ZGRiIvPjwvZz48L3N2Zz4=',
+    alarm: 'data:image/svg+xml;base64,PHN2ZyB3aWR0dGg9IjI4IiBoZWlnaHQ9IjI4IiB2aWV3Qm94PSIwIDAgMjggMjgiPjxyZWN0IHdpZHRoPSIyOCIgaGVpZ2h0PSIyOCIgZmlsbD0iI0YwMDAwMCIgcng9IjIiLz48cGF0aCBkPSJNMTYgOGgtNHY0aDRWOHpNNiAxOGgxNnYtNEg2djR6bTEwIDRoLTR2NGg0di00eiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg==',
+    hydrant: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjgiIGhlaWdodD0iMjgiIHZpZXdCb3g9IjAgMCAyOCAyOCI+PHJlY3Qgd2lkdGg9IjI4IiBoZWlnaHQ9IjI4IiBmaWxsPSIjRjAwIiByeD0iMiIvPjxwYXRoIGQ9Ik0xNCA1Yy00LjQyIDAtOCAzLjU4LTggOCAwIDQuNDIgMy41OCA4IDggOCA0LjQyIDAgOC0zLjU4IDgtOC0xLjU1IDAtMy0xLjc5LTMtMy41IDAtMS43IDEuNDUtMyAzLTNzMyAxLjc5IDMgMy41YzAgNC40Mi0zLjU4LTgtOC04eiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg=='
+};
+
+function getFloorFirePoints(floor) {
+    const h = FLOOR_GROUND_HEIGHT[floor];
+    const displayFloor = floor + 1;
+    return [
+        { ...LEFT_EXTINGUISHER, type:'extinguisher' },
+        { ...ALARM, type:'alarm' },
+        { ...HYDRANT, type:'hydrant' },
+        { ...RIGHT_EXTINGUISHER, type:'extinguisher' }
+    ].map(item=>({
+        lon:item.lon, lat:item.lat, height:h, type:item.type,
+        name:`${displayFloor}楼${{extinguisher:'灭火器',alarm:'报警器',hydrant:'消防栓'}[item.type]}`,
+        info:`楼层：${displayFloor}楼
+高度：${h}m
+类型：${{extinguisher:'干粉灭火器',alarm:'火灾报警器',hydrant:'室内消防栓'}[item.type]}`
+    }));
+}
+
+function updateFireDisplay(v) {
+    const tar = Number(v);
+    fireEntities.forEach(e=>{ e.show = (e.displayFloor === tar); });
+}
+
+function initFireModule() {
+    fireViewer = viewer;
+    document.getElementById('floorMinSlider').addEventListener('input', function(){
+        if(!fireShowed) return; updateFireDisplay(this.value);
+    });
+}
+
+function showFirePoint() {
+    if(fireShowed){ alert("消防设施已显示"); return; }
+    fireShowed = true;
+    for(let f=1;f<=5;f++){
+        const list = getFloorFirePoints(f);
+        const displayFloor = f+1;
+        list.forEach(item=>{
+            const e = viewer.entities.add({
+                floor:f, displayFloor:displayFloor,
+                position:Cesium.Cartesian3.fromDegrees(item.lon,item.lat,item.height),
+                billboard:{
+                    image:ICON_SVG[item.type], width:28, height:28, verticalOrigin:Cesium.VerticalOrigin.BOTTOM,
+                    disableDepthTestDistance:Number.POSITIVE_INFINITY
+                },
+                label:{
+                    text:item.name, font:'12px Arial', fillColor:Cesium.Color.WHITE, outlineColor:Cesium.Color.BLACK, outlineWidth:2,
+                    pixelOffset:new Cesium.Cartesian2(0,-32), disableDepthTestDistance:Number.POSITIVE_INFINITY
+                }
+            });
+            fireEntities.push(e);
+        });
+    }
+    fireEntities.forEach(e=>e.show=true);
+    window.fireEntities = fireEntities;
+    alert("已加载 2~6 楼消防设施，拖动楼层滑块即可切换！");
+}
+
+function clearFirePoint() {
+    if(fireEntities.length===0){ alert("无消防设施可清除"); return; }
+    fireEntities.forEach(e=>viewer.entities.remove(e));
+    fireEntities=[]; window.fireEntities=[]; fireShowed=false;
+    alert("已清除所有消防设施");
+}
+
+function hideFirePoint() {
+    if(fireEntities.length===0){ alert("请先显示消防设施"); return; }
+    fireEntities.forEach(e=>e.show=false);
+}
+
+initFireModule();
+document.getElementById('showFire').onclick = showFirePoint;
+document.getElementById('clearFire').onclick = clearFirePoint;
+document.getElementById('toggleFireHide').onclick = hideFirePoint;
+
+// ===================== 隐患点 =====================
+let dangerList = [];
+let dangerHandler = null;
+let isAddDanger = false;
+let currentRiskLevel = 2;
+const RISK_CONFIG = [
+    {name:"正常",color:Cesium.Color.GREEN,icon:"https://cdn-icons-png.flaticon.com/512/1828/1828843.png"},
+    {name:"警告",color:Cesium.Color.ORANGE,icon:"https://cdn-icons-png.flaticon.com/512/1828/1828884.png"},
+    {name:"危险",color:Cesium.Color.RED,icon:"https://cdn-icons-png.flaticon.com/512/1828/1828919.png"}
+];
+
+document.getElementById('toggleBuilding').onclick = function(){
+    let b = viewer.entities.values.find(e=>e.name==='八栋宿舍楼');
+    if(b){ b.show = !b.show; this.innerText = b.show ? '隐藏模型' : '显示模型'; }
+};
+
+document.getElementById('addDanger').onclick = function(){
+    if(dangerHandler) dangerHandler.destroy();
+    if(isAddDanger){ isAddDanger=false; this.innerText='添加隐患点'; return; }
+    isAddDanger=true; this.innerText='停止添加';
+    dangerHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+    dangerHandler.setInputAction(function(move){
+        let pos = viewer.scene.pickPosition(move.position);
+        if(!pos) {
+            let ray = viewer.camera.getPickRay(move.position);
+            pos = viewer.scene.globe.pick(ray, viewer.scene);
+        }
+        if(!pos) return;
+        let r = RISK_CONFIG[currentRiskLevel];
+        let ent = viewer.entities.add({
+            position:pos,
+            billboard:{ image:r.icon, width:32, height:32, color:r.color, verticalOrigin:Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance:Number.POSITIVE_INFINITY },
+            label:{ text:r.name, font:'13px Arial', fillColor:r.color, outlineColor:Cesium.Color.BLACK, outlineWidth:2, pixelOffset:new Cesium.Cartesian2(0,-40), disableDepthTestDistance:Number.POSITIVE_INFINITY }
+        });
+        dangerList.push(ent);
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+};
+
+document.getElementById('clearDanger').onclick = function(){
+    dangerList.forEach(e=>viewer.entities.remove(e)); dangerList=[];
+};
+</script>
+</body>
+</html>
